@@ -70,5 +70,7 @@ let main =
         let* res = run cli in
         (match res with
           | Ok () -> pure ()
-          | Err e -> (eprintln "atek: error: {}" e : Unit))
+          | Err e ->
+            let* () = (eprintln "atek: error: {}" e : Unit) in
+            exit 1)
   | Err e -> (eprintln "atek: parser error: {}" e : Unit)
