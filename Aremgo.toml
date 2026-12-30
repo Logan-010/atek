@@ -2,6 +2,17 @@
 name = "atek"
 version = "0.1.0"
 
-[dependencies]
+[cargo.dependencies]
+rpassword = "8.0.0"
 
-[rust-dependencies]
+[cargo.profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+debug = false
+incremental = false
+rpath = false
+overflow-checks = false
+
+

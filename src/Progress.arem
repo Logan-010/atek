@@ -1,0 +1,31 @@
+open Core.IO (IO, pure)
+open Alloc.List (List, List (Nil, Cons))
+open Alloc.String (from, concat)
+open Alloc.Vec (from_utf8_text)
+open Std.IO (stderr, write_all, flush)
+
+let rec bar (index : U32) (position : U32) (complete : Bool) : List<Char> =
+  if index = 20u32 then Nil
+  else
+    let cell = if complete then '=' else if index = position then '>' else ' ' in
+    Cons (cell, bar (index + 1u32) position complete)
+
+let draw (quiet : Bool) (label : Str) (position : U32) (complete : Bool) (suffix : Str)
+    : IO<Unit> =
+  if quiet then pure ()
+  else
+    let cells = String.from (bar 0u32 position complete) in
+    let text = concat (String.from "\r") (concat (String.from label)
+      (concat (String.from " [") (concat cells (concat (String.from "]") (String.from suffix))))) in
+    let* output = stderr () in
+    let* (_, output) = write_all output (from_utf8_text text) in
+    let* _ = flush output in
+    pure ()
+
+pub let update quiet label (frame : U32) =
+  let position = frame - (frame / 20u32) * 20u32 in
+  draw quiet label position false ""
+
+pub let finish quiet label succeeded =
+  if succeeded then draw quiet label 0u32 true " done\n"
+  else draw quiet label 20u32 false " failed\n"

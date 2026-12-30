@@ -8,11 +8,11 @@
         "nixpkgs": "nixpkgs"
       },
       "locked": {
-        "lastModified": 1798607413,
-        "narHash": "sha256-L9VXBUzqGXo8xL+0GMCTXAGD3SyYZ5J1Zs1/0YjdcB0=",
+        "lastModified": 1798614980,
+        "narHash": "sha256-yGunqSI/6YdmN4Qimfpvnc4Lc4eKsPvoF70CICedd2w=",
         "owner": "Logan-010",
         "repo": "arem",
-        "rev": "7e381751c5fc202aa20a766f42113fde9323585d",
+        "rev": "4aa6bd1c1281a32cf84a571aca34b23a6799a62f",
         "type": "github"
       },
       "original": {

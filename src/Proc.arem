@@ -8,8 +8,21 @@ open Alloc.List
 open Std.Crypto.Aead.XChaCha
 open Core.Num.Convert (TryFromIntError, convert, try_convert)
 open Core.Result
+open Progress
 
-pub let password () = pure (from "")
+foreign prompt_password : String -> IO<Result<String, IoError>> = rust "rpassword::prompt_password"
+
+pub let password reprompt =
+  let** pw = prompt_password (from "Enter password: ") in
+
+  if reprompt then
+    let** pw2 = prompt_password (from "(Re)enter password: ") in
+    if pw <> pw2 then
+      pure (Err (other (from "passwords don't match")))
+    else
+      pure (Ok pw)
+  else
+    pure (Ok pw)
 
 let chunk_size = 2 * 1024 * 1024
 let tag_size = 16u32
@@ -69,7 +82,7 @@ let finish output =
   let* (result, _) = flush output in
   pure result
 
-pub let encrypt = fun once input output password ->
+pub let encrypt = fun once quiet input output password ->
   let* salt = buffer salt_size in
   let salt = to_list salt in
   let** output = write_bytes output (from_list (copy_header &salt)) in
@@ -87,12 +100,18 @@ pub let encrypt = fun once input output password ->
     let** output = write_bytes output ciphertext in
     let** output = write_bytes output tag in
     if last then finish output
-    else loop (input, output, key, nonce_base, counter + 1u32)
+    else
+      let next = counter + 1u32 in
+      let* () = Progress.update quiet "Encrypting" next in
+      loop (input, output, key, nonce_base, next)
   in
 
-  loop (input, output, &key, &nonce_base, 0u32)
+  let* () = Progress.update quiet "Encrypting" 0u32 in
+  let* result = loop (input, output, &key, &nonce_base, 0u32) in
+  let* () = Progress.finish quiet "Encrypting" (is_ok &result) in
+  pure result
 
-pub let decrypt = fun once input output password ->
+pub let decrypt = fun once quiet input output password ->
   let** (salt, input) = read_header input salt_size in
   let** (nonce_base, input) = read_header input nonce_base_size in
   let** key = pure (let* b = hash_raw password salt in key_from_bytes b) in
@@ -110,7 +129,13 @@ pub let decrypt = fun once input output password ->
     let** plaintext = pure (decrypt_detached key nonce ciphertext tag (Alloc.Vec.empty ())) in
     let** output = write_bytes output plaintext in
     if last then finish output
-    else loop (input, output, key, nonce_base, counter + 1u32)
+    else
+      let next = counter + 1u32 in
+      let* () = Progress.update quiet "Decrypting" next in
+      loop (input, output, key, nonce_base, next)
   in
 
-  loop (input, output, &key, &nonce_base, 0u32)
+  let* () = Progress.update quiet "Decrypting" 0u32 in
+  let* result = loop (input, output, &key, &nonce_base, 0u32) in
+  let* () = Progress.finish quiet "Decrypting" (is_ok &result) in
+  pure result

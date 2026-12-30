@@ -47,12 +47,12 @@ let run = fun once cli ->
     | Some p -> read_bytes p
     | None -> match cli.password with
       | Some p -> pure (Ok (from_utf8_text p))
-      | None -> let* pw = Proc.password () in
+      | None -> let** pw = Proc.password cli.encrypt in
         pure (Ok (from_utf8_text pw)) in
   if cli.encrypt then
-    Proc.encrypt input output password
+    Proc.encrypt cli.quiet input output password
   else if cli.decrypt then
-    Proc.decrypt input output password
+    Proc.decrypt cli.quiet input output password
     else
       pure (Ok ())
 
