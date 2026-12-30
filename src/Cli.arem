@@ -1,0 +1,94 @@
+open Core.Option
+open Core.Result
+open Alloc.List
+open Alloc.String
+
+pub let app_version = "atek 0.1.0.0"
+
+let rec unlines (lines : List<Str>) : String = match lines with
+  | Nil -> String.from ""
+  | Cons (h, t) -> concat (concat (String.from h) (String.from "\n")) (unlines t)
+
+pub let cli_help =
+  unlines
+    (cons (app_version,
+      cons ("Secure XChaCha20Poly1305 encryption using Argon2id for key derivation.",
+      cons ("",
+      cons ("Usage: atek [OPTIONS]",
+      cons ("",
+      cons ("Options:",
+      cons ("  -i, --input PATH       Input file path",
+      cons ("  -o, --output PATH      Output file path",
+      cons ("  -f, --force            Overwrite the output file if it exists",
+      cons ("  -k, --key-file PATH    Key file path",
+      cons ("  -p, --password PASS    Password for encryption or decryption",
+      cons ("  -e, --encrypt          Encrypt the input file",
+      cons ("  -d, --decrypt          Decrypt the input file",
+      cons ("  -q, --quiet            Don't print progress bar",
+      cons ("  -v, --version          Show version information",
+      cons ("  -h, --help             Show this help message",
+      cons ("",
+      cons ("Examples:",
+      cons ("  atek -e -i plain.txt -o encrypted.bin",
+      cons ("  atek -d -i encrypted.bin -o plain.txt",
+      cons ("  atek -e -i plain.txt -o encrypted.bin -p mypassword",
+      cons ("  atek -d -i encrypted.bin -o plain.txt -p mypassword",
+      cons ("  atek -e -i plain.txt -o encrypted.bin -k secret.key",
+      cons ("  atek -d -i encrypted.bin -o plain.txt -k secret.key",
+      (singleton ""))))))))))))))))))))))))))
+
+pub type Cli =
+  { pub input : Option<String>;
+    pub output : Option<String>;
+    pub force : Bool;
+    pub key_file : Option<String>;
+    pub password : Option<String>;
+    pub encrypt : Bool;
+    pub decrypt : Bool;
+    pub quiet : Bool;
+    pub version : Bool;
+    pub help : Bool;
+  }
+
+type Pending = Input | Output | KeyFile | Password
+
+let rec parse' (state : Option<Pending> * List<String> * Cli) : Result<Cli, String> =
+  let (pending, args, cli) = state in
+  match (pending, args) with
+  | (Some Input, Nil) -> Err (String.from "missing input path")
+  | (Some Output, Nil) -> Err (String.from "missing output path")
+  | (Some KeyFile, Nil) -> Err (String.from "missing key file path")
+  | (Some Password, Nil) -> Err (String.from "missing password")
+  | (Some Input, Cons (h, t)) -> parse' (None, t, { cli with input = Some h })
+  | (Some Output, Cons (h, t)) -> parse' (None, t, { cli with output = Some h })
+  | (Some KeyFile, Cons (h, t)) -> parse' (None, t, { cli with key_file = Some h })
+  | (Some Password, Cons (h, t)) -> parse' (None, t, { cli with password = Some h })
+  | (None, Nil) -> Ok cli
+  | (None, Cons (h, t)) ->
+    match h with
+    | "--input" | "-i" -> parse' (Some Input, t, cli)
+    | "--output" | "-o" -> parse' (Some Output, t, cli)
+    | "--force" | "-f" -> parse' (None, t, { cli with force = true })
+    | "--key-file" | "-k" -> parse' (Some KeyFile, t, cli)
+    | "--password" | "-p" -> parse' (Some Password, t, cli)
+    | "--encrypt" | "-e" -> parse' (None, t, { cli with encrypt = true })
+    | "--decrypt" | "-d" -> parse' (None, t, { cli with decrypt = true })
+    | "--quiet" | "-q" -> parse' (None, t, { cli with quiet = true })
+    | "--version" | "-v" -> parse' (None, t, { cli with version = true })
+    | "--help" | "-h" -> parse' (None, t, { cli with help = true })
+    | argument ->
+      match chars argument with
+      | Cons ('-', Cons (first, Cons (second, rest))) when first <> '-' ->
+        let flags = map (fun c -> String.from (Cons ('-', Cons (c, Nil))))
+          (Cons (first, Cons (second, rest))) in
+        parse' (None, append (flags, t), cli)
+      | characters -> Err (concat (String.from "unknown arg/flag ") (String.from characters))
+
+pub let parse args = match parse' (None, args, { input = None; output = None; force = false; key_file = None; password = None; encrypt = false; decrypt = false; quiet = false; help = false; version = false }) with
+  | Err e -> Err e
+  | Ok cli -> if cli.help || cli.version then Ok cli else
+    if not (cli.encrypt || cli.decrypt) then
+      Err (String.from "neither encrypt nor decrypt set. See --help for details.") else
+    if cli.encrypt && cli.decrypt then
+      Err (String.from "both encrypt and decrypt set. See --help for details.")
+    else Ok cli

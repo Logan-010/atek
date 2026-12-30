@@ -1,0 +1,116 @@
+open Core.IO
+open Std.Crypto.PwHash.Argon2 (hash_raw)
+open Alloc.String (from)
+open Alloc.Vec
+open Std.Random (buffer)
+open Std.IO
+open Alloc.List
+open Std.Crypto.Aead.XChaCha
+open Core.Num.Convert (TryFromIntError, convert, try_convert)
+open Core.Result
+
+pub let password () = pure (from "")
+
+let chunk_size = 2 * 1024 * 1024
+let tag_size = 16u32
+let salt_size = 32
+let nonce_base_size = 20
+
+let low_byte (n : U32) : U8 =
+  let remainder = n - (n / 256u32) * 256u32 in
+  unwrap_or (try_convert remainder : Result<U8, TryFromIntError>) 0u8
+
+let rec copy_header (bytes : &List<U8>) : List<U8> =
+  match bytes with
+  | Nil -> Nil
+  | Cons (byte, rest) ->
+    let value = *byte in
+    Cons (value, copy_header rest)
+
+let make_nonce base (counter : U32) last =
+  if counter > 2147483647u32 then
+    Err (other (String.from "LE31 counter must be in 0 .. 2^31-1"))
+  else
+    let high = low_byte (counter / 16777216u32) in
+    let high = if last then high + 128u8 else high in
+    let suffix =
+      Cons (low_byte counter,
+        Cons (low_byte (counter / 256u32),
+          Cons (low_byte (counter / 65536u32),
+            Cons (high, Nil)))) in
+    Ok (from_list (append (copy_header base, suffix)))
+
+let read_up_to (request : Reader * U32) : IO<Result<Vec<U8> * U32 * Reader, IoError>> =
+  let (input, limit) = request in
+  let rec loop (input, left, accumulated) =
+    if left = 0u32 then pure (Ok (accumulated, limit, input))
+    else
+      let* (result, input) = read input left in
+      match result with
+      | Err err -> pure (Err err)
+      | Ok bytes ->
+        let (count, bytes) = Alloc.Vec.size bytes in
+        match (try_convert count : Result<U32, TryFromIntError>) with
+        | Err _ -> pure (Err (other (String.from "read count is out of range")))
+        | Ok count ->
+          if count = 0u32 then pure (Ok (accumulated, limit - left, input))
+          else loop (input, left - count, Alloc.Vec.concat (accumulated, bytes)) in
+  loop (input, limit, Alloc.Vec.empty ())
+
+let read_header input = fun once size ->
+  let* (result, rest) = read_exact input size in
+  pure (let* bytes = result in Ok (bytes, rest))
+
+let write_bytes output = fun once bytes ->
+  let* (result, rest) = write_all output bytes in
+  pure (let* () = result in Ok rest)
+
+let finish output =
+  let* (result, _) = flush output in
+  pure result
+
+pub let encrypt = fun once input output password ->
+  let* salt = buffer salt_size in
+  let salt = to_list salt in
+  let** output = write_bytes output (from_list (copy_header &salt)) in
+  let* nonce_base = buffer nonce_base_size in
+  let nonce_base = to_list nonce_base in
+  let** output = write_bytes output (from_list (copy_header &nonce_base)) in
+  let salt = from_list salt in
+  let** key = pure (let* b = hash_raw password salt in key_from_bytes b) in
+
+  let rec loop (input, output, key, nonce_base, counter) =
+    let** (plaintext, count, input) = read_up_to (input, chunk_size) in
+    let last = count <> chunk_size in
+    let** nonce = pure (make_nonce nonce_base counter last) in
+    let** (ciphertext, tag) = pure (encrypt_detached key nonce plaintext (Alloc.Vec.empty ())) in
+    let** output = write_bytes output ciphertext in
+    let** output = write_bytes output tag in
+    if last then finish output
+    else loop (input, output, key, nonce_base, counter + 1u32)
+  in
+
+  loop (input, output, &key, &nonce_base, 0u32)
+
+pub let decrypt = fun once input output password ->
+  let** (salt, input) = read_header input salt_size in
+  let** (nonce_base, input) = read_header input nonce_base_size in
+  let** key = pure (let* b = hash_raw password salt in key_from_bytes b) in
+  let nonce_base = to_list nonce_base in
+
+  let rec loop (input, output, key, nonce_base, counter) =
+    let frame_size = chunk_size + tag_size in
+    let** (frame, count, input) = read_up_to (input, frame_size) in
+    let last = count <> frame_size in
+    let** () =
+      if count < tag_size then pure (Err (other (String.from "missing authentication tag")))
+      else pure (Ok ()) in
+    let (ciphertext, tag) = Alloc.Vec.split_suffix (frame, convert tag_size) in
+    let** nonce = pure (make_nonce nonce_base counter last) in
+    let** plaintext = pure (decrypt_detached key nonce ciphertext tag (Alloc.Vec.empty ())) in
+    let** output = write_bytes output plaintext in
+    if last then finish output
+    else loop (input, output, key, nonce_base, counter + 1u32)
+  in
+
+  loop (input, output, &key, &nonce_base, 0u32)

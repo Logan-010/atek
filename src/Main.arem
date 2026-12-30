@@ -1,0 +1,74 @@
+open Core.IO
+open Alloc.Vec
+open Std.Env (argv)
+open Alloc.List (drop)
+open Core.Result
+open Alloc.String (from)
+open Std.Fs
+open Core.Option
+open Std.IO
+open Core.Clone (clone)
+
+open Proc
+open Cli
+
+foreign macro eprintln = rust "std::eprintln"
+
+let run = fun once cli ->
+  let** input = match &cli.input with
+    | Some p ->
+      let** file = open_file (clone p) in
+      let* obj = reader file in
+
+      pure (Ok obj)
+    | None ->
+      let* rd = stdin () in
+      let* ob = reader rd in
+
+      pure (Ok ob)
+  in
+  let** output = match &cli.output with
+    | Some p ->
+      let** exists = file_exists (clone p) in
+
+      let** () = if exists && not cli.force then pure (Err (other (String.from "file exists"))) else pure (Ok ()) in
+
+      let** file = create_file (clone p) in
+      let* rd = writer file in
+
+      pure (Ok rd)
+    | None ->
+      let* rd = stdout () in
+      let* ob = writer rd in
+
+      pure (Ok ob)
+  in
+  let** password = match cli.key_file with
+    | Some p -> read_bytes p
+    | None -> match cli.password with
+      | Some p -> pure (Ok (from_utf8_text p))
+      | None -> let* pw = Proc.password () in
+        pure (Ok (from_utf8_text pw)) in
+  if cli.encrypt then
+    Proc.encrypt input output password
+  else if cli.decrypt then
+    Proc.decrypt input output password
+    else
+      pure (Ok ())
+
+let main =
+  let* args = argv () in
+  let args_list = to_list args in
+
+  match parse (drop (1, args_list)) with
+  | Ok cli ->
+    if cli.help then
+      (eprintln "{}" cli_help : Unit)
+    else if cli.version then
+      (eprintln "{}" app_version : Unit)
+      else
+        let* res = run cli in
+        (match res with
+          | Ok () -> pure ()
+          | Err e -> (eprintln "atek: error: {}" e : Unit))
+  | Err e -> (eprintln "atek: parser error: {}" e : Unit)
